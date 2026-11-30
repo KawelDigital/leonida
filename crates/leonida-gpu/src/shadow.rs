@@ -2216,16 +2216,8 @@ fn back_piece(
     // through 0xffffffff00000000; PalmVIDev e0b70476, VIctory f39c6c2).
     mask.clear();
     mask.resize(n, 0);
-    let mut differs = 0u8;
-    for (((t, h), o), m) in title.iter_mut().zip(host.iter_mut()).zip(old).zip(mask.iter_mut()) {
-        let gpu = if (*h != *o) & (*t == *o) { 0xffu8 } else { 0 };
-        let merged = (*t & !gpu) | (*h & gpu);
-        *m = merged ^ *t;
-        differs |= *m;
-        *t = merged;
-        *h = merged;
-    }
-    if differs == 0 {
+    let differs = merge_back_bytes(host, old, title, mask);
+    if !differs {
         return None;
     }
     let mut i = 0;
@@ -2242,6 +2234,73 @@ fn back_piece(
         }
     }
     Some((first, n))
+}
+
+/// Merge a GPU-written copy into the title snapshot, preserving bytes that
+/// the title changed while the GPU was working. `mask` marks only GPU bytes
+/// that should be written back. The independent byte operation is a good
+/// fit for AVX2 on x64; other hosts use the scalar path.
+fn merge_back_bytes(host: &mut [u8], old: &[u8], title: &mut [u8], mask: &mut [u8]) -> bool {
+    let n = host.len().min(old.len()).min(title.len()).min(mask.len());
+    #[cfg(target_arch = "x86_64")]
+    if n >= 256 && std::arch::is_x86_feature_detected!("avx2") {
+        // SAFETY: AVX2 was detected and the helper checks each complete
+        // vector before loading or storing it.
+        return unsafe { merge_back_bytes_avx2(&mut host[..n], &old[..n], &mut title[..n], &mut mask[..n]) };
+    }
+    let mut differs = false;
+    for (((t, h), o), m) in title[..n].iter_mut().zip(&mut host[..n]).zip(&old[..n]).zip(&mut mask[..n]) {
+        let gpu = if (*h != *o) & (*t == *o) { 0xffu8 } else { 0 };
+        let merged = (*t & !gpu) | (*h & gpu);
+        *m = merged ^ *t;
+        differs |= *m != 0;
+        *t = merged;
+        *h = merged;
+    }
+    differs
+}
+
+/// Byte-exact vector form of `merge_back_bytes`.
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn merge_back_bytes_avx2(host: &mut [u8], old: &[u8], title: &mut [u8], mask: &mut [u8]) -> bool {
+    use std::arch::x86_64::*;
+
+    let n = host.len().min(old.len()).min(title.len()).min(mask.len());
+    let vectors = n / 32 * 32;
+    let all = _mm256_set1_epi8(-1);
+    let mut differs = false;
+    for i in (0..vectors).step_by(32) {
+        // SAFETY: each complete 32-byte chunk is within all four slices.
+        let (h, o, t) = unsafe {
+            (
+                _mm256_loadu_si256(host.as_ptr().add(i).cast()),
+                _mm256_loadu_si256(old.as_ptr().add(i).cast()),
+                _mm256_loadu_si256(title.as_ptr().add(i).cast()),
+            )
+        };
+        let host_changed = _mm256_xor_si256(_mm256_cmpeq_epi8(h, o), all);
+        let title_unchanged = _mm256_cmpeq_epi8(t, o);
+        let gpu = _mm256_and_si256(host_changed, title_unchanged);
+        let merged = _mm256_blendv_epi8(t, h, gpu);
+        let changed = _mm256_xor_si256(merged, t);
+        differs |= _mm256_testz_si256(changed, changed) == 0;
+        // SAFETY: as above, this complete vector lies within the mutable slices.
+        unsafe {
+            _mm256_storeu_si256(title.as_mut_ptr().add(i).cast(), merged);
+            _mm256_storeu_si256(host.as_mut_ptr().add(i).cast(), merged);
+            _mm256_storeu_si256(mask.as_mut_ptr().add(i).cast(), changed);
+        }
+    }
+    for i in vectors..n {
+        let gpu = if (host[i] != old[i]) & (title[i] == old[i]) { 0xffu8 } else { 0 };
+        let merged = (title[i] & !gpu) | (host[i] & gpu);
+        mask[i] = merged ^ title[i];
+        differs |= mask[i] != 0;
+        title[i] = merged;
+        host[i] = merged;
+    }
+    differs
 }
 
 /// Since the last frame-rate line, of [`Shadow::merge_under_writes`]: pages
