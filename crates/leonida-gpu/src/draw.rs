@@ -445,8 +445,8 @@ fn windows() -> bool {
 /// ours: there is nothing between them to wait for but draws that store to
 /// no buffer.
 ///
-/// `LEONIDA_INDIRECT_BATCH=2`: a dispatch does not end the batch before the
-/// title waits for it (a barrier, or a pipeline sync) or draws: what a
+/// `LEONIDA_INDIRECT_BATCH=2` (the default): a dispatch does not end the batch
+/// before the title waits for it (a barrier, or a pipeline sync) or draws: what a
 /// dispatch writes is not there for a later command without a wait, and
 /// dispatches the title runs side by side (its tile classes, up to 92 at a
 /// time) are not held up by waits of ours. Off: whether the title has ways
@@ -455,8 +455,8 @@ fn batches() -> u8 {
     static ON: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
     *ON.get_or_init(|| match std::env::var("LEONIDA_INDIRECT_BATCH").as_deref() {
         Ok("0") => 0,
-        Ok("2") => 2,
-        _ => 1,
+        Ok("1") => 1,
+        _ => 2,
     })
 }
 
