@@ -23,6 +23,20 @@
       }
     },
     {
+      "name": "nvidia-4060ti-16gb-card-steps",
+      "match": {
+        "vendor": "nvidia",
+        "min_vram_mb": 15000,
+        "max_vram_mb": 17000,
+        "name": "*GeForce RTX 4060 Ti*"
+      },
+      "measured": "Windows 11, RTX 4060 Ti 16 GB, Ryzen 5 7600X, NVIDIA 566.92, 3840x2160 target, stationary post-opening scene, 2026-11-30: two diagnostics runs with LEONIDA_CARD_STEPS=1 averaged 137.6 ms/frame against 147.8 ms with it off (about 6.9% lower frame time); still only about 7.3 FPS. Also sets the measured sync-safe indirect batch mode 2. One card and scene only; see docs/notes/2026-11-30-p12-4060ti-card-steps.md.",
+      "env": {
+        "LEONIDA_CARD_STEPS": "1",
+        "LEONIDA_INDIRECT_BATCH": "2"
+      }
+    },
+    {
       "name": "nvidia-8gb",
       "opt_in": true,
       "match": {
